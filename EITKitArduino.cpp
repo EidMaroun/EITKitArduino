@@ -597,61 +597,9 @@ void EITKitArduino::calibrate_gain(Meas_t drive_type, Meas_t meas_type)
     (void)drive_type;
     (void)meas_type;
 
-    // ---- Drive (source) gain ----
-    Serial.println("[EITKit] Calibrating Source Gain...");
-
-    uint16_t err = 0;
-    double rms_v = 0, mag_v = 0, ph = 0;
-    bool drive_locked = false;
-
-    for (uint16_t g = 0; g <= 1023; g += 3) {
-        set_source_gain(g);                              // FIX: was missing
-        read_signal(&rms_v, &mag_v, &ph, &err, 1);
-
-        if (err & EIT_ERR_ALL_ZERO) continue;
-        if (err & EIT_ERR_ALL_SAME) continue;
-
-        if (mag_v > 0.02) {
-            drive_locked = true;
-            break;
-        }
-    }
-
-    if (!drive_locked) {
-        Serial.println("[CAL] WARN: Could not lock source gain. ADC path may be disconnected.");
-        Serial.println("[CAL]       Defaulting source gain to 426.");
-        set_source_gain(426);
-    } else {
-        Serial.print("[EITKit] Locked Source Gain at: ");
-        Serial.println(_current_gain);
-    }
-
-    // ---- Measurement (voltage amp) gain ----
-    Serial.println("[EITKit] Calibrating Measurement Gain...");
-
-    bool meas_locked = false;
-
-    for (uint16_t g = 0; g <= 1023; g += 3) {
-        set_meas_gain(g);                                // FIX: was missing
-        read_signal(&rms_v, &mag_v, &ph, &err, 1);
-
-        if (err & EIT_ERR_ALL_ZERO) continue;
-        if (err & EIT_ERR_ALL_SAME) continue;
-
-        if (mag_v > 0.02) {
-            meas_locked = true;
-            break;
-        }
-    }
-
-    if (!meas_locked) {
-        Serial.println("[CAL] WARN: Could not lock measurement gain. ADC path may be disconnected.");
-        Serial.println("[CAL]       Defaulting measurement gain to 1023.");
-        set_meas_gain(1023);
-    } else {
-        Serial.print("[EITKit] Locked Measurement Gain at: ");
-        Serial.println(_voltage_gain);
-    }
+    set_source_gain(512);
+    set_meas_gain(512);
+    Serial.println("[CAL] Fixed gains: drive=512, meas=512");
 }
 
 // =====================================================================
@@ -771,13 +719,18 @@ uint32_t EITKitArduino::read_signal(double *rms, double *mag, double *phase,
     uint32_t t1 = micros();
 
     // ---- Collect samples ----
+    // Synthetic phase reference: MSBOUT is too weak (~500mV) for digitalReadFast.
+    // Generate reference from known DDS frequency instead.
+    uint16_t half_period_samples = samples_per_period / 2;
+    if (half_period_samples == 0) half_period_samples = 1;
+
     for (i = 0; i < num_samples; i++) {
         uint32_t sum = 0;
         for (j = 0; j < ADC_AVG; j++) {
             sum += (uint32_t)read_adc_bus_10bit();
         }
         adc_buf_s[i] = (uint16_t)(sum / ADC_AVG);
-        ref_buf_s[i] = (uint8_t)digitalReadFast(AD5930_MSBOUT_PIN);
+        ref_buf_s[i] = ((i / half_period_samples) & 1) ? 1 : 0;
     }
 
     uint32_t t2 = micros();
